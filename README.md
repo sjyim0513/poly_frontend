@@ -2,6 +2,20 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
+### 환경 변수 설정
+
+월렛 커넥트를 사용하기 위해 Web3Modal 프로젝트 ID가 필요합니다.
+
+1. [WalletConnect Cloud](https://cloud.walletconnect.com)에서 프로젝트를 생성하세요
+2. 프로젝트 ID를 복사하세요
+3. 프로젝트 루트에 `.env.local` 파일을 생성하고 다음을 추가하세요:
+
+```
+NEXT_PUBLIC_WALLET_CONNECT_PROJECT_ID=your_project_id_here
+```
+
+### 개발 서버 실행
+
 First, run the development server:
 
 ```bash

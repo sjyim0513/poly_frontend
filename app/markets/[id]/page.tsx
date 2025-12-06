@@ -1,17 +1,30 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useParams } from "next/navigation";
 import Card from "@/components/ui/Card";
 import Button from "@/components/ui/Button";
 import { formatNumber, formatDate, formatPrice } from "@/utils/format";
 import { CardItemDetailsMock } from "@/utils/CardItemDetails";
 import { getMarketOutcomes, isYesNoMarket } from "@/utils/marketHelpers";
+import ProbabilityChart from "@/components/charts/ProbabilityChart";
+import { generateProbabilityData } from "@/utils/generateProbabilityData";
+import { useMarketContract } from "@/hooks/useMarketContract";
+import { useAccount } from "wagmi";
 
 export default function MarketDetailPage() {
   const params = useParams();
   const marketId = params.id as string;
   const market = CardItemDetailsMock.find((m) => m.id === marketId);
+  const { address, isConnected } = useAccount();
+  const {
+    buyShares,
+    sellShares,
+    isLoading,
+    isConfirmed,
+    error,
+    hash,
+  } = useMarketContract();
 
   const outcomes = market ? getMarketOutcomes(market as any) : [];
   const isYesNo = market ? isYesNoMarket(market as any) : false;
@@ -22,6 +35,10 @@ export default function MarketDetailPage() {
   const [shares, setShares] = useState("");
   const [amount, setAmount] = useState("1");
   const [orderType, setOrderType] = useState<"buy" | "sell">("buy");
+  const [transactionStatus, setTransactionStatus] = useState<{
+    type: "success" | "error" | null;
+    message: string;
+  }>({ type: null, message: "" });
 
   if (!market) {
     return (
@@ -43,12 +60,84 @@ export default function MarketDetailPage() {
     [outcomes, selectedOutcomeId]
   );
 
-  const handleTrade = () => {
-    // 나중에 실제 거래 로직 구현
-    const outcomeLabel = selectedOutcome?.label || "알 수 없음";
-    alert(
-      `${orderType === "buy" ? "구매" : "판매"}: ${shares}주 (${outcomeLabel})`
-    );
+  // 트랜잭션 완료 감지
+  useEffect(() => {
+    if (isConfirmed && hash) {
+      setTransactionStatus({
+        type: "success",
+        message: "거래가 성공적으로 완료되었습니다!",
+      });
+      // 입력 필드 초기화
+      setAmount("1");
+      setShares("");
+      // 3초 후 메시지 제거
+      setTimeout(() => {
+        setTransactionStatus({ type: null, message: "" });
+      }, 3000);
+    }
+  }, [isConfirmed, hash]);
+
+  // 에러 감지
+  useEffect(() => {
+    if (error) {
+      setTransactionStatus({
+        type: "error",
+        message: error.message || "거래 중 오류가 발생했습니다.",
+      });
+      setTimeout(() => {
+        setTransactionStatus({ type: null, message: "" });
+      }, 5000);
+    }
+  }, [error]);
+
+  const handleTrade = async () => {
+    if (!isConnected || !address) {
+      alert("지갑을 연결해주세요.");
+      return;
+    }
+
+    if (!market) {
+      alert("마켓 정보를 찾을 수 없습니다.");
+      return;
+    }
+
+    try {
+      // 마켓 ID를 BigInt로 변환 (실제로는 마켓의 on-chain ID를 사용해야 함)
+      const marketIdBigInt = BigInt(marketId || "0");
+      
+      // 선택지 ID를 숫자로 변환 (yes = 0, no = 1)
+      const outcomeIdNum = selectedOutcomeId === "yes" ? 0 : 1;
+
+      if (orderType === "buy") {
+        // 구매 로직
+        if (!amount || parseFloat(amount) <= 0) {
+          alert("구매할 금액을 입력해주세요.");
+          return;
+        }
+        await buyShares(marketIdBigInt, outcomeIdNum, amount);
+        setTransactionStatus({
+          type: "success",
+          message: "구매 트랜잭션이 전송되었습니다. 확인을 기다리는 중...",
+        });
+      } else {
+        // 판매 로직
+        if (!shares || parseFloat(shares) <= 0) {
+          alert("판매할 주식 수를 입력해주세요.");
+          return;
+        }
+        await sellShares(marketIdBigInt, outcomeIdNum, shares);
+        setTransactionStatus({
+          type: "success",
+          message: "판매 트랜잭션이 전송되었습니다. 확인을 기다리는 중...",
+        });
+      }
+    } catch (err: any) {
+      console.error("거래 실패:", err);
+      setTransactionStatus({
+        type: "error",
+        message: err.message || "거래 중 오류가 발생했습니다.",
+      });
+    }
   };
 
   const currentPrice = selectedOutcome?.price || 0;
@@ -60,8 +149,8 @@ export default function MarketDetailPage() {
   const potentialWinnings = buyAmount / currentPrice; // Yes일 경우 $1당 받는 금액
 
   // Sell 모드: shares를 기반으로 계산
-  const sellShares = shares ? parseFloat(shares) : 0;
-  const receiveAmount = sellShares * currentPrice;
+  const sharesToSell = shares ? parseFloat(shares) : 0;
+  const receiveAmount = sharesToSell * currentPrice;
 
   return (
     <div className="container mx-auto px-4 py-8">
@@ -128,15 +217,25 @@ export default function MarketDetailPage() {
             </div>
           </Card>
 
-          {/* 가격 차트 영역 (나중에 실제 차트 구현) */}
+          {/* 확률 차트 영역 */}
           <Card className="mb-6">
             <h2 className="mb-4 text-xl font-bold text-gray-900 dark:text-white">
-              가격 차트
+              확률 추이 차트
             </h2>
-            <div className="flex h-64 items-center justify-center rounded-lg bg-gray-100 dark:bg-gray-800">
-              <p className="text-gray-500 dark:text-gray-400">
-                차트 영역 (구현 예정)
-              </p>
+            <div className="rounded-lg bg-white p-4 dark:bg-gray-800">
+              {outcomes.length > 0 ? (
+                <ProbabilityChart
+                  outcomes={outcomes}
+                  data={generateProbabilityData(outcomes, 7, 50)}
+                  height={400}
+                />
+              ) : (
+                <div className="flex h-64 items-center justify-center">
+                  <p className="text-gray-500 dark:text-gray-400">
+                    차트 데이터를 불러올 수 없습니다.
+                  </p>
+                </div>
+              )}
             </div>
           </Card>
 
@@ -432,7 +531,7 @@ export default function MarketDetailPage() {
                 </div>
 
                 {/* You'll receive 섹션 */}
-                {sellShares > 0 && (
+                {sharesToSell > 0 && (
                   <div className="mb-6 rounded-lg bg-gray-50 p-4 dark:bg-gray-800">
                     <div className="mb-2 flex items-center gap-2">
                       <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -452,17 +551,48 @@ export default function MarketDetailPage() {
               </>
             )}
 
+            {/* 트랜잭션 상태 메시지 */}
+            {transactionStatus.type && (
+              <div
+                className={`mb-4 rounded-lg p-3 text-sm ${
+                  transactionStatus.type === "success"
+                    ? "bg-green-50 text-green-800 dark:bg-green-900/20 dark:text-green-400"
+                    : "bg-red-50 text-red-800 dark:bg-red-900/20 dark:text-red-400"
+                }`}
+              >
+                {transactionStatus.message}
+                {hash && (
+                  <div className="mt-1 text-xs">
+                    <a
+                      href={`https://sepolia.etherscan.io/tx/${hash}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline"
+                    >
+                      Etherscan에서 확인
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Trade 버튼 */}
             <Button
               onClick={handleTrade}
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white"
+              className="w-full bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
               disabled={
-                orderType === "buy"
+                !isConnected ||
+                isLoading ||
+                (orderType === "buy"
                   ? !amount || parseFloat(amount) <= 0
-                  : !shares || parseFloat(shares) <= 0
+                  : !shares || parseFloat(shares) <= 0)
               }
             >
-              Trade
+              {!isConnected
+                ? "지갑 연결 필요"
+                : isLoading
+                ? "처리 중..."
+                : "Trade"}
             </Button>
 
             {/* 안내 메시지 */}
@@ -471,14 +601,37 @@ export default function MarketDetailPage() {
             </div>
           </Card>
 
-          {/* 내 포지션 (나중에 실제 데이터로 대체) */}
+          {/* 내 포지션 */}
           <Card className="mt-6">
             <h3 className="mb-4 text-lg font-bold text-gray-900 dark:text-white">
               내 포지션
             </h3>
-            <div className="text-center text-sm text-gray-500 dark:text-gray-400">
-              지갑을 연결하면 포지션을 확인할 수 있습니다.
-            </div>
+            {isConnected && address ? (
+              <div className="space-y-2">
+                {outcomes.map((outcome) => {
+                  // 실제로는 getUserShares를 호출해야 하지만, 
+                  // 현재는 예시로 표시
+                  const userShares = 0; // TODO: getUserShares 사용
+                  return (
+                    <div
+                      key={outcome.id}
+                      className="flex items-center justify-between rounded-lg bg-gray-50 p-3 dark:bg-gray-800"
+                    >
+                      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                        {outcome.label}
+                      </span>
+                      <span className="text-sm text-gray-600 dark:text-gray-400">
+                        {userShares.toFixed(4)} shares
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-center text-sm text-gray-500 dark:text-gray-400">
+                지갑을 연결하면 포지션을 확인할 수 있습니다.
+              </div>
+            )}
           </Card>
         </div>
       </div>
